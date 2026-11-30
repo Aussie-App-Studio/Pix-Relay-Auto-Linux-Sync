@@ -10,6 +10,7 @@ import {
   FolderCheck,
   Play,
   RefreshCw,
+  RotateCcw,
   Send,
   Trash2,
 } from "lucide-react";
@@ -51,6 +52,7 @@ export function FolderGallery({
   const [hideUploaded, setHideUploaded] = useState(false);
   const [grouping, setGrouping] = useState<DateGroupingMode>("DAY");
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
+  const [forceResend, setForceResend] = useState(false);
   const [columns, setColumns] = useState(6);
 
   const scrollParentRef = useRef<HTMLDivElement | null>(null);
@@ -144,14 +146,22 @@ export function FolderGallery({
     setSelectedPaths(new Set(unsent));
   };
 
+  const selectAllVisible = () => {
+    setSelectedPaths(new Set(allVisibleItems.map((i) => i.filePath)));
+  };
+
   const sendSelected = async () => {
     if (!hasPairedPixel) {
       onGoToPairing();
       return;
     }
     if (selectedPaths.size === 0) return;
-    await invoke("send_selected_files", { filePaths: Array.from(selectedPaths) });
+    await invoke("send_selected_files", {
+      filePaths: Array.from(selectedPaths),
+      forceResend,
+    });
     setSelectedPaths(new Set());
+    setForceResend(false);
   };
 
   return (
@@ -198,10 +208,23 @@ export function FolderGallery({
             <button className="btn btn-tonal btn-sm" onClick={selectAllUnsent}>
               Select Unsent
             </button>
+            <button className="btn btn-outline btn-sm" onClick={selectAllVisible}>
+              Select All
+            </button>
             {selectedPaths.size > 0 && (
-              <button className="btn btn-primary btn-sm" onClick={sendSelected}>
-                <Send size={13} /> Send {selectedPaths.size} ({formatBytes(selectedBytes)})
-              </button>
+              <>
+                <button
+                  className={`btn btn-sm ${forceResend ? "btn-tonal" : "btn-outline"}`}
+                  title="Bypass Pixel duplicate history (useful for renamed or deleted photos)"
+                  onClick={() => setForceResend((v) => !v)}
+                >
+                  <RotateCcw size={13} /> {forceResend ? "Force: ON" : "Force Re-send"}
+                </button>
+                <button className="btn btn-primary btn-sm" onClick={sendSelected}>
+                  {forceResend ? <RotateCcw size={13} /> : <Send size={13} />}
+                  {forceResend ? "Force Re-send" : "Send"} {selectedPaths.size} ({formatBytes(selectedBytes)})
+                </button>
+              </>
             )}
           </div>
         </div>

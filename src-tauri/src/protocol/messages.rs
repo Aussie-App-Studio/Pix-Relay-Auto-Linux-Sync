@@ -224,6 +224,8 @@ pub struct FileOfferRequest {
     pub is_video: bool,
     pub fingerprint_key: String,
     pub sha256: String,
+    #[serde(default)]
+    pub force_resend: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

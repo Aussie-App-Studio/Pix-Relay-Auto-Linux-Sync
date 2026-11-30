@@ -76,6 +76,7 @@ impl AppState {
         &self,
         app: &AppHandle,
         candidates: Vec<TransferCandidate>,
+        force_resend: bool,
     ) -> AppResult<()> {
         let Some(target) = self.primary_receiver()? else {
             return Err(AppError::Message(
@@ -109,6 +110,7 @@ impl AppState {
             &target,
             sorted,
             self.cancel_transfer.clone(),
+            force_resend,
             move |ev| {
                 *status_arc.lock().unwrap() = ev.clone();
                 let _ = app_c.emit("transfer-progress", &ev);
@@ -171,7 +173,7 @@ impl AppState {
         if candidates.is_empty() {
             return Ok(());
         }
-        self.run_transfer_batch(app, candidates).await
+        self.run_transfer_batch(app, candidates, false).await
     }
 
     pub async fn sync_cleared_status(&self, app: &AppHandle) -> AppResult<usize> {
@@ -528,6 +530,7 @@ async fn send_selected_files(
     app: AppHandle,
     state: tauri::State<'_, AppState>,
     file_paths: Vec<String>,
+    force_resend: Option<bool>,
 ) -> AppResult<()> {
     let db = state.db.clone();
     let items = tokio::task::spawn_blocking(move || scan_standalone_files(&db, &file_paths))
@@ -535,10 +538,11 @@ async fn send_selected_files(
         .map_err(|e| AppError::Message(e.to_string()))??;
     let candidates: Vec<TransferCandidate> =
         items.into_iter().map(|i| i.to_transfer_candidate()).collect();
+    let force = force_resend.unwrap_or(false);
     let app_c = app.clone();
     let st = state.inner().clone();
     tauri::async_runtime::spawn(async move {
-        let _ = st.run_transfer_batch(&app_c, candidates).await;
+        let _ = st.run_transfer_batch(&app_c, candidates, force).await;
     });
     Ok(())
 }
@@ -548,7 +552,9 @@ async fn send_folder_unsent(
     app: AppHandle,
     state: tauri::State<'_, AppState>,
     folder_id: String,
+    force_resend: Option<bool>,
 ) -> AppResult<()> {
+    let force = force_resend.unwrap_or(false);
     let db = state.db.clone();
     let candidates = tokio::task::spawn_blocking(move || -> AppResult<Vec<TransferCandidate>> {
         let settings = db.get_settings()?;
@@ -560,7 +566,7 @@ async fn send_folder_unsent(
         let (items, _) = scan_folder_items(&db, &folder, settings.include_raw_files)?;
         Ok(items
             .into_iter()
-            .filter(|i| i.sync_status == MediaSyncStatus::Unsent)
+            .filter(|i| force || i.sync_status == MediaSyncStatus::Unsent)
             .map(|i| i.to_transfer_candidate())
             .collect())
     })
@@ -570,7 +576,7 @@ async fn send_folder_unsent(
     let app_c = app.clone();
     let st = state.inner().clone();
     tauri::async_runtime::spawn(async move {
-        let _ = st.run_transfer_batch(&app_c, candidates).await;
+        let _ = st.run_transfer_batch(&app_c, candidates, force).await;
     });
     Ok(())
 }
@@ -633,7 +639,7 @@ async fn handle_dropped_paths(
             let app_c = app.clone();
             let st = state.inner().clone();
             tauri::async_runtime::spawn(async move {
-                let _ = st.run_transfer_batch(&app_c, candidates).await;
+                let _ = st.run_transfer_batch(&app_c, candidates, false).await;
             });
         }
     }
@@ -1135,7 +1141,7 @@ mod tests {
         let discovery = DiscoveryManager::new(db.clone());
         let candidates: Vec<_> = items.iter().map(|i| i.to_transfer_candidate()).collect();
         let cancel = Arc::new(AtomicBool::new(false));
-        let outcome = send_media_items(&db, &discovery, &paired, candidates.clone(), cancel, |_| {}).await;
+        let outcome = send_media_items(&db, &discovery, &paired, candidates.clone(), cancel, false, |_| {}).await;
         match outcome {
             TransferProgressEvent::Completed {
                 transferred_count,

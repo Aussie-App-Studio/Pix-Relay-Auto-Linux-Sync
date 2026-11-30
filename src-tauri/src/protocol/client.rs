@@ -298,8 +298,16 @@ pub async fn sync_ledger_with_receiver(
     let mut all_received = Vec::new();
     let mut all_cleaned = Vec::new();
 
-    for chunk in items.chunks(500) {
-        let fps: Vec<String> = chunk.iter().map(|i| i.fingerprint_key.clone()).collect();
+    let chunks: Vec<Vec<String>> = if items.is_empty() {
+        vec![Vec::new()]
+    } else {
+        items
+            .chunks(500)
+            .map(|chunk| chunk.iter().map(|i| i.fingerprint_key.clone()).collect())
+            .collect()
+    };
+
+    for fps in chunks {
         let sender_id_c = sender_id.clone();
         let (resolved_dev, res) = resolve_with_rediscovery(db, discovery, &active_dev, move |dev| {
             let mut channel = open_secure_channel(
@@ -356,6 +364,7 @@ pub async fn send_media_items<F>(
     device: &PairedDevice,
     items: Vec<TransferCandidate>,
     cancel_flag: Arc<AtomicBool>,
+    force_resend: bool,
     mut emit_progress: F,
 ) -> TransferProgressEvent
 where
@@ -376,28 +385,38 @@ where
     cancel_flag.store(false, Ordering::SeqCst);
     let started = Instant::now();
     emit_progress(TransferProgressEvent::Scanning {
-        message: format!(
-            "Checking {} for media already backed up...",
-            device.device_name
-        ),
+        message: if force_resend {
+            format!("Connecting to {} to force re-send...", device.device_name)
+        } else {
+            format!(
+                "Checking {} for media already backed up...",
+                device.device_name
+            )
+        },
     });
 
-    let (active_dev, ledger_res) = match sync_ledger_with_receiver(db, discovery, device, &items).await {
-        Ok(res) => res,
-        Err(e) => {
-            let fail = TransferProgressEvent::Failed {
-                friendly_message: e.to_string(),
-            };
-            emit_progress(fail.clone());
-            return fail;
-        }
-    };
+    let ledger_probe_items: &[TransferCandidate] = if force_resend { &[] } else { &items };
+    let (active_dev, ledger_res) =
+        match sync_ledger_with_receiver(db, discovery, device, ledger_probe_items).await {
+            Ok(res) => res,
+            Err(e) => {
+                let fail = TransferProgressEvent::Failed {
+                    friendly_message: e.to_string(),
+                };
+                emit_progress(fail.clone());
+                return fail;
+            }
+        };
 
-    let known_set: std::collections::HashSet<String> = ledger_res
-        .already_received_fingerprints
-        .iter()
-        .cloned()
-        .collect();
+    let known_set: std::collections::HashSet<String> = if force_resend {
+        std::collections::HashSet::new()
+    } else {
+        ledger_res
+            .already_received_fingerprints
+            .iter()
+            .cloned()
+            .collect()
+    };
     let mut skipped_duplicates: usize = 0;
     let mut already_batch = Vec::new();
     let mut to_send = Vec::new();
@@ -499,6 +518,7 @@ where
                 &sender_name,
                 &item_c,
                 &sha_c,
+                force_resend,
                 |chunk_bytes| {
                     let _ = tx_prog.send(chunk_bytes as i64);
                 },
@@ -616,6 +636,7 @@ fn send_single_file_blocking<F: FnMut(usize)>(
     sender_name: &str,
     item: &TransferCandidate,
     sha256: &str,
+    force_resend: bool,
     mut on_chunk: F,
 ) -> AppResult<SingleFileOutcome> {
     let mut channel = open_secure_channel(
@@ -641,6 +662,7 @@ fn send_single_file_blocking<F: FnMut(usize)>(
         is_video: item.is_video,
         fingerprint_key: item.fingerprint_key.clone(),
         sha256: sha256.to_string(),
+        force_resend,
     };
 
     channel.write_envelope(wire_types::FILE_OFFER_REQ, &serde_json::to_string(&offer)?)?;

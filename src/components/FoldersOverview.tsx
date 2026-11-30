@@ -7,6 +7,7 @@ import {
   FolderOpen,
   FolderPlus,
   RefreshCw,
+  RotateCcw,
   Send,
   Trash2,
   Upload,
@@ -317,6 +318,31 @@ export function FoldersOverview({
                       }
                     >
                       <Send size={12} /> Send {folder.unsentCount}
+                    </button>
+                  )}
+
+                  {folder.totalCount > 0 && (
+                    <button
+                      className="btn btn-outline btn-sm"
+                      title="Re-send all items in this folder, ignoring Pixel duplicate history"
+                      onClick={() => {
+                        if (!hasPairedPixel) {
+                          onGoToPairing();
+                          return;
+                        }
+                        if (
+                          window.confirm(
+                            `Force re-send all ${folder.totalCount} items in "${folder.displayName}"? This ignores Pixel duplicate history.`
+                          )
+                        ) {
+                          invoke("send_folder_unsent", {
+                            folderId: folder.folderId,
+                            forceResend: true,
+                          });
+                        }
+                      }}
+                    >
+                      <RotateCcw size={12} /> Force Re-send
                     </button>
                   )}
 
